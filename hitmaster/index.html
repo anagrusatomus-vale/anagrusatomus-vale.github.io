@@ -57,6 +57,7 @@ select{font:inherit;color:#fff;background:none;border:0;min-height:44px;text-ali
   <label class="opt">Origen del QR<select id="from"><option value="auto">Automático</option><option value="spotify">Spotify</option><option value="apple">Apple Music</option><option value="deezer">Deezer</option></select></label>
   <label class="opt">Destino<select id="to"><option value="apple">Apple Music</option><option value="spotify">Spotify</option><option value="deezer">Deezer</option></select></label>
   <label class="opt">Al escanear<select id="mode"><option value="here">Suena aquí (30 s)</option><option value="apple">Abre el destino</option></select></label>
+  <label class="opt">Empieza<select id="flip"><option value="1">Al girar el móvil</option><option value="0">Al momento</option></select></label>
   <label class="opt" id="countryRow">País de Apple Music<select id="country"><option value="es">España</option><option value="fr">Francia</option><option value="us">EE. UU.</option><option value="gb">Reino Unido</option><option value="mx">México</option></select></label>
  </div>
  <p id="note"></p>
@@ -97,7 +98,7 @@ function prefs(){
   $("open").textContent = NAMES[t]; $("countryRow").hidden = t !== "apple";
   $("note").textContent = t === "spotify" ? "Los QR de Spotify abren la canción exacta. Con los de Apple Music o Deezer se abre la búsqueda de Spotify." : "";
 }
-for (const [k,d] of [["from","auto"],["to","apple"],["mode","here"],["country","es"]]){
+for (const [k,d] of [["from","auto"],["to","apple"],["mode","here"],["flip","1"],["country","es"]]){
   $(k).value = store.get(k) || d; $(k).onchange = e => { store.set(k, e.target.value); prefs() };
 }
 prefs();
@@ -213,7 +214,7 @@ function decode(src,w,h,max){
   return jsQR(d.data,d.width,d.height)?.data;   // jsQR prueba también el QR invertido
 }
 async function startScan(msg){
-  stopCam(); const me = run; if (audio.src !== SILENCE) audio.pause(); show("scan"); $("scanMsg").textContent = msg || "Apunta al código QR";
+  stopCam(); pending = null; keepAwake(false); const me = run; if (audio.src !== SILENCE) audio.pause(); show("scan"); $("scanMsg").textContent = msg || "Apunta al código QR";
   try {
     const s = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:"environment", width:{ideal:1280} } });
     if (me !== run) return s.getTracks().forEach(t => t.stop());
@@ -230,6 +231,21 @@ $("photo").onchange = async e => { const f = e.target.files[0]; e.target.value =
   try { im.src = url; await im.decode(); const t = decode(im,im.naturalWidth,im.naturalHeight,1200); if (t) handle(t); else $("scanMsg").textContent = "No veo ningún QR en esa foto." }
   catch { $("scanMsg").textContent = "No he podido abrir esa foto." } finally { URL.revokeObjectURL(url) } };
 
+/* ---------- Esperar a que el móvil esté boca abajo ---------- */
+let pending = null, downSince = 0, sensor = false, wake = null;
+addEventListener("deviceorientation", e => {
+  if (e.beta == null) return; sensor = true;
+  const rad = Math.PI/180, up = Math.cos(e.beta*rad)*Math.cos(e.gamma*rad);   // 1 = boca arriba, -1 = boca abajo
+  if (up > -.75 || !pending) { downSince = 0; return }
+  downSince ||= performance.now();
+  if (performance.now()-downSince > 300){ const go = pending; pending = null; go() }
+});
+async function askMotion(){
+  if ($("flip").value !== "1" || sensor) return;
+  try { await window.DeviceOrientationEvent?.requestPermission?.() } catch {}
+}
+async function keepAwake(on){ try { if (on) wake = await navigator.wakeLock?.request("screen"); else { await wake?.release(); wake = null } } catch {} }
+
 /* ---------- Canción ---------- */
 function songUI(ready,msg,sub){ $("songMsg").textContent = msg; $("songSub").textContent = sub; $("open").hidden = $("reveal").hidden = !ready; $("play").hidden = !ready || !song.previewUrl }
 async function handle(text){
@@ -244,23 +260,28 @@ async function handle(text){
     const clip = await preview(found,want); if (me !== run) return;
     song = { ...found, previewUrl:clip }; const url = new URL(song.trackViewUrl); url.searchParams.delete("uo");
     $("open").href = url.href; if (clip) audio.src = clip;
-    songUI(true,"Canción lista", song.exact === false && !here ? "Se abre la búsqueda de Spotify, que muestra el título: gira el móvil." : !here ? `${NAMES[to]} muestra el título: gira el móvil antes de abrirlo.` : clip ? "Escucha y adivina." : `Esta canción no tiene fragmento. Ábrela en ${NAMES[to]} con el móvil girado.`);
-    if (here){ if (clip) audio.play().catch(e => { if (me === run && e.name === "NotAllowedError") $("songSub").textContent = "El móvil ha bloqueado el sonido automático. Pulsa el círculo." }) }
-    else location.href = deepLink(url.href,to);
+    const go = () => {
+      songUI(true,"Canción lista", song.exact === false && !here ? "Se abre la búsqueda de Spotify, que muestra el título: gira el móvil." : !here ? `${NAMES[to]} muestra el título: gira el móvil antes de abrirlo.` : clip ? "Escucha y adivina." : `Esta canción no tiene fragmento. Ábrela en ${NAMES[to]} con el móvil girado.`);
+      if (here){ if (clip) audio.play().catch(e => { if (me === run && e.name === "NotAllowedError") $("songSub").textContent = "El móvil ha bloqueado el sonido automático. Pulsa el círculo." }) }
+      else location.href = deepLink(url.href,to);
+    };
+    if ($("flip").value !== "1" || (here && !clip)) return go();
+    songUI(true, sensor ? "Gira el móvil" : "Canción lista", sensor ? `Ponlo boca abajo y ${here ? "empezará a sonar" : `se abrirá ${NAMES[to]}`}.` : `No puedo detectar el giro. Pon el móvil boca abajo y ${here ? "toca el círculo" : `pulsa ${NAMES[to]}`} sin mirar.`);
+    pending = go; keepAwake(true);
   } catch(e){ if (me === run) songUI(false, e instanceof Oops ? e.message : "No he podido buscar la canción.", e instanceof Oops ? "" : "Revisa la conexión y vuelve a escanear.") }
 }
 $("play").onclick = () => audio.paused ? audio.play().catch(() => { $("songSub").textContent = "El fragmento no se puede reproducir. Ábrela en Apple Music." }) : audio.pause();
 const playing = on => { $("play").classList.toggle("playing",on); $("play").setAttribute("aria-label", on ? "Pausar" : "Escuchar 30 segundos") };
 const ring = v => $("ring").style.strokeDashoffset = 100-100*v;
-audio.onplay = () => { playing(true); (function draw(){ if (audio.paused) return; ring(audio.duration ? audio.currentTime/audio.duration : 0); requestAnimationFrame(draw) })() };
+audio.onplay = () => { playing(true); if (pending){ pending = null; $("songMsg").textContent = "Canción lista"; $("songSub").textContent = "Escucha y adivina." } (function draw(){ if (audio.paused) return; ring(audio.duration ? audio.currentTime/audio.duration : 0); requestAnimationFrame(draw) })() };
 audio.onpause = () => playing(false);
 audio.onended = () => { playing(false); ring(0) };
-$("open").onclick = () => audio.pause();
+$("open").onclick = () => { pending = null; audio.pause() };
 $("reveal").onclick = () => { const b = document.createElement("strong"); b.textContent = song.trackName; $("answer").replaceChildren(b, song.artistName); $("answer").hidden = false; $("reveal").hidden = true };
 // Safari solo deja sonar sola una pista si este mismo reproductor arrancó antes con un toque.
 const SILENCE = URL.createObjectURL(new Blob([(() => { const n = 800, b = new Uint8Array(44+n).fill(128), v = new DataView(b.buffer), w = (o,t) => [...t].forEach((c,i) => b[o+i] = c.charCodeAt(0));
   w(0,"RIFF"); v.setUint32(4,36+n,true); w(8,"WAVEfmt "); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true); v.setUint32(24,8000,true); v.setUint32(28,8000,true); v.setUint16(32,1,true); v.setUint16(34,8,true); w(36,"data"); v.setUint32(40,n,true); return b })()],{type:"audio/wav"}));
-$("start").onclick = $("next").onclick = () => { audio.src = SILENCE; audio.play().catch(() => {}); startScan() };
+$("start").onclick = $("next").onclick = () => { audio.src = SILENCE; audio.play().catch(() => {}); askMotion().then(() => startScan()) };
 $("cancel").onclick = () => { stopCam(); show("home") };
 document.addEventListener("visibilitychange", () => { if (!document.hidden && !$("scan").hidden) startScan() });
 </script></body></html>
