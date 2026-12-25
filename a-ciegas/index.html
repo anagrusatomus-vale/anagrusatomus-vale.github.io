@@ -26,9 +26,9 @@ select{font:inherit;min-height:44px;border-radius:12px;border:2px solid var(--in
 </style></head><body><main>
 <section id="home" style="display:contents">
  <h1>A<br>ciegas</h1>
- <p>Escanea una carta, escucha y adivina. La canción suena en Apple Music.</p>
+ <p>Escanea una carta, escucha y adivina.</p>
  <div class="sp"><svg class="mask" viewBox="0 0 270 250" aria-hidden="true"><circle cx="135" cy="125" r="108" fill="#FFF6E3"/><path d="M92 174q43 34 86 0" fill="none" stroke="#23180F" stroke-width="9" stroke-linecap="round"/><path d="M12 84q123-28 246 0l-6 52q-60 26-103 4-14-9-28 0-43 22-103-4z" fill="#C8401F"/></svg></div>
- <label class="opt"><input type="checkbox" id="auto" checked>Abrir Apple Music nada más escanear</label>
+ <label class="opt">Al escanear<select id="mode"><option value="here">Suena sola aquí (30 s)</option><option value="apple">Abre Apple Music</option></select></label>
  <label class="opt">Tienda de Apple Music<select id="country"><option value="es">España</option><option value="fr">Francia</option><option value="us">EE. UU.</option><option value="gb">Reino Unido</option><option value="mx">México</option></select></label>
  <button class="main" id="start">Escanear carta</button>
 </section>
@@ -43,8 +43,8 @@ select{font:inherit;min-height:44px;border-radius:12px;border:2px solid var(--in
  <p id="songSub"></p>
  <div class="sp"><svg class="mask" id="face" viewBox="0 0 270 250" aria-hidden="true"><circle cx="135" cy="125" r="108" fill="#FFF6E3"/><path d="M92 174q43 34 86 0" fill="none" stroke="#23180F" stroke-width="9" stroke-linecap="round"/><path class="band" d="M12 84q123-28 246 0l-6 52q-60 26-103 4-14-9-28 0-43 22-103-4z" fill="#C8401F"/></svg></div>
  <div id="answer" hidden></div>
- <a class="btn main" id="open">Abrir en Apple Music</a>
- <button id="play">Escuchar aquí 30 s, sin ver el título</button>
+ <a class="btn main" id="open">Canción entera en Apple Music</a>
+ <button id="play">Escuchar 30 s</button>
  <button class="line" id="reveal">Revelar canción</button>
  <button class="line" id="next">Siguiente carta</button>
 </section>
@@ -58,11 +58,11 @@ const RESOLVER = "https://zxtbcwbewqhjxlcbtijw.supabase.co/functions/v1/a-ciegas
 const CARDS = "https://raw.githubusercontent.com/andygruber/songseeker-hitster-playlists/main/";
 const $ = id => document.getElementById(id), video = document.querySelector("video"), audio = $("audio");
 const store = { get(k){ try { return localStorage.getItem('a-ciegas:'+k) } catch { return null } }, set(k,v){ try { localStorage.setItem('a-ciegas:'+k,v) } catch {} } };
-let stream = null, run = 0, song = null, hideTimer;
+let stream = null, run = 0, song = null;
 class Oops extends Error {}
 
-$("auto").checked = store.get("auto") !== "0"; $("country").value = store.get("country") || "es";
-$("auto").onchange = e => store.set("auto", e.target.checked ? "1" : "0");
+$("mode").value = store.get("mode") || "here"; $("country").value = store.get("country") || "es";
+$("mode").onchange = e => store.set("mode", e.target.value);
 $("country").onchange = e => store.set("country", e.target.value);
 
 function show(name){ for (const s of ["home","scan","song"]) $(s).hidden = s !== name; scrollTo(0,0) }
@@ -149,7 +149,7 @@ function decode(src,w,h,max){
   return jsQR(d.data,d.width,d.height)?.data;   // jsQR prueba también el QR invertido
 }
 async function startScan(msg){
-  stopCam(); const me = run; audio.pause(); clearTimeout(hideTimer); show("scan"); $("scanMsg").textContent = msg || "Apunta al código QR";
+  stopCam(); const me = run; if (audio.src !== SILENCE) audio.pause(); show("scan"); $("scanMsg").textContent = msg || "Apunta al código QR";
   try {
     const s = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:"environment", width:{ideal:1280} } });
     if (me !== run) return s.getTracks().forEach(t => t.stop());
@@ -174,18 +174,22 @@ async function handle(text){
   $("answer").hidden = true; show("song"); songUI(false,"Buscando la canción…","");
   try {
     const want = await describe(code), found = await findApple(want); if (me !== run) return;
-    song = found; const url = new URL(song.trackViewUrl); url.searchParams.delete("uo");
+    song = found; const here = $("mode").value === "here", url = new URL(song.trackViewUrl); url.searchParams.delete("uo");
     $("open").href = url.href; audio.src = song.previewUrl || "";
-    songUI(true,"Canción lista","Apple Music muestra el título: gira el móvil antes de abrirlo." + (want.artist ? "" : " Encontrada solo por el título, puede ser otra versión."));
-    if ($("auto").checked) location.href = /iPhone|iPad|iPod/.test(navigator.userAgent) ? url.href.replace(/^https:/,"music:") : url.href;
+    songUI(true,"Canción lista",(here ? (song.previewUrl ? "Escucha y adivina." : "Esta canción no tiene fragmento. Ábrela en Apple Music con el móvil girado.") : "Apple Music muestra el título: gira el móvil antes de abrirlo.") + (want.artist ? "" : " Encontrada solo por el título, puede ser otra versión."));
+    if (here){ if (song.previewUrl) audio.play().catch(e => { if (me === run && e.name === "NotAllowedError") $("songSub").textContent = "El móvil ha bloqueado el sonido automático. Pulsa Escuchar." }) }
+    else location.href = /iPhone|iPad|iPod/.test(navigator.userAgent) ? url.href.replace(/^https:/,"music:") : url.href;
   } catch(e){ if (me === run) songUI(false, e instanceof Oops ? e.message : "No he podido buscar la canción.", e instanceof Oops ? "" : "Revisa la conexión y vuelve a escanear.") }
 }
 $("play").onclick = () => audio.paused ? audio.play().catch(() => { $("songSub").textContent = "El fragmento no se puede reproducir. Ábrela en Apple Music." }) : audio.pause();
 audio.onplay = () => { $("play").textContent = "Pausar"; $("face").classList.add("playing") };
-audio.onpause = audio.onended = () => { $("play").textContent = "Escuchar aquí 30 s, sin ver el título"; $("face").classList.remove("playing") };
+audio.onpause = audio.onended = () => { $("play").textContent = "Escuchar 30 s"; $("face").classList.remove("playing") };
 $("open").onclick = () => audio.pause();
 $("reveal").onclick = () => { const b = document.createElement("b"); b.textContent = song.trackName; $("answer").replaceChildren(b, song.artistName); $("answer").hidden = false; $("reveal").hidden = true };
-$("start").onclick = $("next").onclick = () => startScan();
+// Safari solo deja sonar sola una pista si este mismo reproductor arrancó antes con un toque.
+const SILENCE = URL.createObjectURL(new Blob([(() => { const n = 800, b = new Uint8Array(44+n).fill(128), v = new DataView(b.buffer), w = (o,t) => [...t].forEach((c,i) => b[o+i] = c.charCodeAt(0));
+  w(0,"RIFF"); v.setUint32(4,36+n,true); w(8,"WAVEfmt "); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true); v.setUint32(24,8000,true); v.setUint32(28,8000,true); v.setUint16(32,1,true); v.setUint16(34,8,true); w(36,"data"); v.setUint32(40,n,true); return b })()],{type:"audio/wav"}));
+$("start").onclick = $("next").onclick = () => { audio.src = SILENCE; audio.play().catch(() => {}); startScan() };
 $("cancel").onclick = () => { stopCam(); show("home") };
 document.addEventListener("visibilitychange", () => { if (!document.hidden && !$("scan").hidden) startScan() });
 </script></body></html>
