@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Vale!</title>
+<style>html{background:#0F2350}</style>
+</head>
+<body>
+<script>
+// Vale! se mudó a vale.yaemestudio.com. Esta página le devuelve lo que este navegador guardaba en la dirección antigua.
+// Solo lo manda a esa dirección, en la parte tras #, que no llega a ningún servidor.
+(async()=>{
+  let q='',h='';const d={};
+  try{const v=JSON.parse(decodeURIComponent(location.hash.slice(1)));if(typeof v[0]==='string'&&(v[0]===''||v[0][0]==='?'))q=v[0];if(typeof v[1]==='string')h=v[1]}catch(e){}
+  try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(/^vale\.\w+$/.test(k)&&!['vale.pushOn','vale.copia','vale.mudado'].includes(k))d[k]=localStorage.getItem(k)}}catch(e){}
+  try{
+    const viejo=async()=>{const r=await navigator.serviceWorker.getRegistration('/vale/');return r&&await r.pushManager.getSubscription()};
+    const s=await Promise.race([viejo(),new Promise(r=>setTimeout(r,1000))]);
+    if(s)d['vale.avisoViejo']=JSON.stringify(s.endpoint);
+  }catch(e){}
+  location.replace('https://vale.yaemestudio.com/'+q+'#mudanza='+encodeURIComponent(JSON.stringify({d,h})));
+})();
+</script>
+<noscript><a href="https://vale.yaemestudio.com/">Vale!</a></noscript>
+</body>
+</html>
