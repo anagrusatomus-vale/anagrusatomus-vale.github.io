@@ -21,9 +21,9 @@
     const s=await Promise.race([viejo(),new Promise(r=>setTimeout(r,1000))]);
     if(s)d['vale.avisoViejo']=JSON.stringify(s.endpoint);
   }catch(e){}
-  location.replace('https://vale.yaemestudio.com/'+q+'#mudanza='+encodeURIComponent(JSON.stringify({d,h})));
+  location.replace('https://vale.yaemestudio.com/app/'+q+'#mudanza='+encodeURIComponent(JSON.stringify({d,h})));
 })();
 </script>
-<noscript><a href="https://vale.yaemestudio.com/">Vale!</a></noscript>
+<noscript><a href="https://vale.yaemestudio.com/app/">Vale!</a></noscript>
 </body>
 </html>
